@@ -39,7 +39,7 @@
             android:label="@string/app_name"
             android:theme="@style/Theme.MyApplication"
             android:resizeableActivity="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale">
 
             <meta-data
                 android:name="com.samsung.android.foldable.cover.display.support"

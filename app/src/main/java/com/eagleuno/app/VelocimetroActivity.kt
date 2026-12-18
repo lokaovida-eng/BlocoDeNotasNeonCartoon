@@ -123,6 +123,19 @@ fun SpeedRacerTelemetryApp(onBackClick: () -> Unit) {
                     }
                 }
                 lastLocation = location
+
+                CoverScreenWidgetProvider.updateAllCoverWidgets(
+                    context,
+                    velocidadeKmh.toFloat(),
+                    distanciaMetros / 1000.0,
+                    tempoDecorridoSegundos * 1000L
+                )
+                NormalWidgetProvider.updateAllWidgets(
+                    context,
+                    velocidadeKmh.toFloat(),
+                    distanciaMetros / 1000.0,
+                    tempoDecorridoSegundos * 1000L
+                )
             }
 
             @Deprecated("Deprecated in Java")

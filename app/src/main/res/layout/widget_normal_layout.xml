@@ -64,15 +64,15 @@
                 android:id="@+id/widget_speed_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Bloco Neon"
+                android:text="0"
                 android:textColor="#00FFCC"
-                android:textSize="20sp"
+                android:textSize="26sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Nota Ativa"
+                android:text="km/h"
                 android:textColor="#00FFCC"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -100,7 +100,7 @@
                 android:id="@+id/widget_distance_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Nenhuma nota recente"
+                android:text="0,00 km"
                 android:textColor="#00FFCC"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -109,7 +109,7 @@
                 android:id="@+id/widget_time_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Toque para abrir"
+                android:text="00:00:00"
                 android:textColor="#00FFCC"
                 android:textSize="11sp"
                 android:textStyle="bold"

@@ -153,7 +153,7 @@ ADDED from /home/deck/StudioProjects/EagleUnoApp/app/src/main/AndroidManifest.xm
 	android:resizeableActivity
 		ADDED from /home/deck/StudioProjects/EagleUnoApp/app/src/main/AndroidManifest.xml:41:13-46
 	android:configChanges
-		ADDED from /home/deck/StudioProjects/EagleUnoApp/app/src/main/AndroidManifest.xml:42:13-91
+		ADDED from /home/deck/StudioProjects/EagleUnoApp/app/src/main/AndroidManifest.xml:42:13-109
 	android:theme
 		ADDED from /home/deck/StudioProjects/EagleUnoApp/app/src/main/AndroidManifest.xml:40:13-55
 	android:name
