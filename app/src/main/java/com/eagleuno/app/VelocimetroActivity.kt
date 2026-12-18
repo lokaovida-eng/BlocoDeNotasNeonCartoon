@@ -1,8 +1,9 @@
 package com.eagleuno.app
 
-import android.app.Activity
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -10,18 +11,14 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,1003 +26,500 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import com.eagleuno.app.ui.theme.MyApplicationTheme
-import com.eagleuno.app.ui.theme.*
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.roundToInt
 
 class VelocimetroActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        try {
-            enableEdgeToEdge()
-        } catch (e: Throwable) {
-            e.printStackTrace()
-        }
-
-        window.setBackgroundDrawableResource(android.R.color.black)
-        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-
-        window.statusBarColor = android.graphics.Color.TRANSPARENT
-        window.navigationBarColor = android.graphics.Color.TRANSPARENT
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
+        // Mantém a tela sempre ligada enquanto dirige
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         setContent {
-            MyApplicationTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = Color.Black
-                ) {
-                    CyberpunkDashboardScreen()
-                }
-            }
+            SpeedRacerTelemetryApp(onBackClick = { finish() })
         }
     }
 }
 
 @Composable
-fun CyberpunkDashboardScreen() {
+fun SpeedRacerTelemetryApp(onBackClick: () -> Unit) {
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
 
-    var speedKmH by remember { mutableFloatStateOf(0f) }
-    var distanceKm by remember { mutableDoubleStateOf(0.000) }
-    var movingTimeMillis by remember { mutableLongStateOf(0L) }
-    var previousSpeed by remember { mutableFloatStateOf(0f) }
-    var accelerationRate by remember { mutableFloatStateOf(0f) }
-    var isAccelerating by remember { mutableStateOf(false) }
-    var isDecelerating by remember { mutableStateOf(false) }
-    var compassDirection by remember { mutableStateOf("N") }
-    var showAboutDialog by remember { mutableStateOf(false) }
+    // Estados da Telemetria
+    var velocidadeKmh by remember { mutableIntStateOf(0) }
+    var distanciaMetros by remember { mutableDoubleStateOf(0.0) }
+    var tempoDecorridoSegundos by remember { mutableLongStateOf(0L) }
+    var direcaoBussola by remember { mutableStateOf("N") }
+    var resetTrigger by remember { mutableIntStateOf(0) }
+    var hasPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        hasPermission = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    }
 
     LaunchedEffect(Unit) {
+        if (!hasPermission) {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    // Cronômetro da viagem
+    LaunchedEffect(resetTrigger) {
+        tempoDecorridoSegundos = 0L
+        val startTime = SystemClock.elapsedRealtime()
         while (true) {
-            delay(1000)
-            if (speedKmH > 0.5f) {
-                movingTimeMillis += 1000L
+            delay(1000L)
+            tempoDecorridoSegundos = (SystemClock.elapsedRealtime() - startTime) / 1000L
+        }
+    }
+
+    // Listener de GPS de Alta Precisão (100ms)
+    DisposableEffect(hasPermission, resetTrigger) {
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        var lastLocation: Location? = null
+
+        val locationListener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                val speed = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt() else 0
+                // Filtra ruído parado (< 2 km/h zera)
+                velocidadeKmh = if (speed < 2) 0 else speed
+
+                lastLocation?.let { prev ->
+                    val delta = prev.distanceTo(location)
+                    if (delta > 1.5f && velocidadeKmh > 0) {
+                        distanciaMetros += delta
+                    }
+                }
+                lastLocation = location
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+        }
+
+        if (hasPermission) {
+            try {
+                @SuppressLint("MissingPermission")
+                locationManager.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    100L, // Resposta ultra-rápida 100ms
+                    0f,
+                    locationListener
+                )
+            } catch (_: Exception) {
             }
         }
-    }
 
-    var lastSpeedTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(speedKmH) {
-        val now = System.currentTimeMillis()
-        val dt = ((now - lastSpeedTime) / 1000f).coerceAtLeast(0.05f)
-        val diff = speedKmH - previousSpeed
-        accelerationRate = diff / dt
-        isAccelerating = diff > 0.2f
-        isDecelerating = diff < -0.2f
-        previousSpeed = speedKmH
-        lastSpeedTime = now
-    }
-
-    val animatedSpeedKmH by animateFloatAsState(
-        targetValue = speedKmH,
-        animationSpec = tween(durationMillis = 100, easing = FastOutLinearInEasing),
-        label = "SpeedReadoutAnimation"
-    )
-
-    val currentSpeedColor by animateColorAsState(
-        targetValue = getSpeedColor(speedKmH),
-        animationSpec = tween(durationMillis = 200),
-        label = "SpeedColorAnimation"
-    )
-
-    val maxSpeedForBar = 160f
-    val targetRpmProgress = remember(speedKmH, isAccelerating, isDecelerating, accelerationRate) {
-        val baseRatio = (speedKmH / maxSpeedForBar).coerceIn(0.04f, 1.0f)
-        if (speedKmH <= 0.5f) {
-            if (isAccelerating) 0.35f else 0.04f
-        } else if (isAccelerating) {
-            (baseRatio + 0.38f + (accelerationRate * 0.04f)).coerceIn(0.40f, 1.0f)
-        } else if (isDecelerating) {
-            (baseRatio - 0.08f).coerceIn(0.04f, 1.0f)
-        } else {
-            baseRatio
+        onDispose {
+            locationManager.removeUpdates(locationListener)
         }
     }
 
-    val animatedRpmProgress by animateFloatAsState(
-        targetValue = targetRpmProgress,
-        animationSpec = tween(
-            durationMillis = if (isAccelerating || isDecelerating) 90 else 150,
-            easing = FastOutSlowInEasing
+    // Sensor da Bússola
+    DisposableEffect(Unit) {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+
+        val sensorListener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+                    val rotationMatrix = FloatArray(9)
+                    SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                    val orientation = FloatArray(3)
+                    SensorManager.getOrientation(rotationMatrix, orientation)
+                    var azimuth = Math.toDegrees(orientation[0].toDouble()).toFloat()
+                    if (azimuth < 0) azimuth += 360f
+                    direcaoBussola = getCardinalDirection(azimuth)
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+
+        rotationSensor?.let {
+            sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
+        }
+
+        onDispose {
+            sensorManager.unregisterListener(sensorListener)
+        }
+    }
+
+    val distanciaFormatada = String.format(Locale("pt", "BR"), "%.2f", distanciaMetros / 1000.0)
+    val horas = tempoDecorridoSegundos / 3600
+    val minutos = (tempoDecorridoSegundos % 3600) / 60
+    val segundos = tempoDecorridoSegundos % 60
+    val tempoFormatado = String.format(Locale.US, "%02d:%02d:%02d", horas, minutos, segundos)
+
+    SpeedRacerHudScreen(
+        velocidadeKmh = velocidadeKmh,
+        distanciaKm = distanciaFormatada,
+        tempoViagem = tempoFormatado,
+        direcaoBussola = direcaoBussola,
+        onBackClick = onBackClick,
+        onResetClick = {
+            distanciaMetros = 0.0
+            velocidadeKmh = 0
+            resetTrigger++
+        }
+    )
+}
+
+@Composable
+fun SpeedRacerHudScreen(
+    velocidadeKmh: Int,
+    distanciaKm: String,
+    tempoViagem: String,
+    direcaoBussola: String,
+    onBackClick: () -> Unit,
+    onResetClick: () -> Unit
+) {
+    // Animação contínua do arco-íris RGB nas bordas
+    val infiniteTransition = rememberInfiniteTransition(label = "rgb_loop")
+    val rgbAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
         ),
-        label = "SnappyRpmBarFill"
+        label = "rgb_angle"
     )
 
-    val isPreview = LocalInspectionMode.current
+    // Pulso de brilho RGB no número da velocidade
+    val glowPulse by infiniteTransition.animateFloat(
+        initialValue = 18f,
+        targetValue = 42f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glow_pulse"
+    )
 
-    DisposableEffect(isPreview) {
-        if (isPreview) {
-            onDispose { }
-        } else {
-            var sensorManager: SensorManager? = null
-            var sensorListener: SensorEventListener? = null
-            try {
-                sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-                @Suppress("DEPRECATION")
-                val orientationSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ORIENTATION)
+    // Vibração do emblema Mach 5 quando o carro está andando
+    val machVibration by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = if (velocidadeKmh > 0) -4f else 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 80, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "mach_vibration"
+    )
 
-                sensorListener = object : SensorEventListener {
-                    override fun onSensorChanged(event: SensorEvent?) {
-                        if (event != null) {
-                            val azimuth = event.values[0]
-                            compassDirection = getCardinalDirection(azimuth)
-                        }
-                    }
+    val rgbSpectrum = listOf(
+        Color(0xFF00FFFF), // Ciano
+        Color(0xFF00FF66), // Verde Neon
+        Color(0xFFFFFF00), // Amarelo
+        Color(0xFFFF0044), // Vermelho Speed Racer
+        Color(0xFFFF00FF), // Magenta
+        Color(0xFF00FFFF)
+    )
 
-                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-                }
-
-                if (sensorManager != null && orientationSensor != null) {
-                    sensorManager.registerListener(sensorListener, orientationSensor, SensorManager.SENSOR_DELAY_UI)
-                }
-            } catch (e: Throwable) {
-                e.printStackTrace()
-            }
-
-            onDispose {
-                try {
-                    if (sensorManager != null && sensorListener != null) {
-                        sensorManager.unregisterListener(sensorListener)
-                    }
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                }
-            }
-        }
-    }
-
-    DisposableEffect(isPreview) {
-        if (isPreview) {
-            onDispose { }
-        } else {
-            var locationManager: LocationManager? = null
-            var locationListener: LocationListener? = null
-            try {
-                locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-                var lastLocation: Location? = null
-                var lastLocationTimestamp = 0L
-
-                locationListener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        try {
-                            val now = System.currentTimeMillis()
-                            var currentSpeed = 0f
-
-                            if (location.hasSpeed() && location.speed >= 0f) {
-                                currentSpeed = location.speed * 3.6f
-                            } else if (lastLocation != null && lastLocationTimestamp > 0) {
-                                val dtSec = (now - lastLocationTimestamp) / 1000f
-                                if (dtSec in 0.2f..5.0f) {
-                                    val meters = lastLocation!!.distanceTo(location)
-                                    currentSpeed = (meters / dtSec) * 3.6f
-                                }
-                            }
-
-                            if (currentSpeed < 0.8f && location.hasAccuracy() && location.accuracy > 25f) {
-                                currentSpeed = 0f
-                            }
-
-                            speedKmH = currentSpeed.coerceIn(0f, 350f)
-
-                            if (lastLocation != null && speedKmH > 0.5f) {
-                                val deltaMeters = lastLocation!!.distanceTo(location)
-                                val maxAllowedAccuracy = if (location.hasAccuracy()) location.accuracy else 35f
-                                if (deltaMeters in 0.3..250.0 && maxAllowedAccuracy < 45f) {
-                                    distanceKm += (deltaMeters / 1000.0)
-                                }
-                            }
-
-                            lastLocation = location
-                            lastLocationTimestamp = now
-                        } catch (e: Throwable) {
-                            e.printStackTrace()
-                        }
-                    }
-
-                    override fun onProviderEnabled(provider: String) {}
-                    override fun onProviderDisabled(provider: String) {}
-                    @Deprecated("Deprecated in API level 29")
-                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-                }
-
-                if (locationManager != null &&
-                    (context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
-                     context.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                ) {
-                    try {
-                        @Suppress("MissingPermission")
-                        locationManager.requestLocationUpdates(
-                            LocationManager.GPS_PROVIDER,
-                            100L,
-                            0.0f,
-                            locationListener
-                        )
-                    } catch (_: Exception) {}
-
-                    try {
-                        @Suppress("MissingPermission")
-                        locationManager.requestLocationUpdates(
-                            LocationManager.NETWORK_PROVIDER,
-                            400L,
-                            0.0f,
-                            locationListener
-                        )
-                    } catch (_: Exception) {}
-                }
-            } catch (e: Throwable) {
-                e.printStackTrace()
-            }
-
-            onDispose {
-                try {
-                    if (locationManager != null && locationListener != null) {
-                        locationManager.removeUpdates(locationListener)
-                    }
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                }
-            }
-        }
-    }
-
-    fun triggerHaptic() {
-        try {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        } catch (_: Exception) {}
-    }
-
-    fun resetMetrics() {
-        triggerHaptic()
-        distanceKm = 0.0
-        movingTimeMillis = 0L
-    }
-
-    val hours = (movingTimeMillis / 3600000L)
-    val minutes = (movingTimeMillis % 3600000L) / 60000L
-    val seconds = (movingTimeMillis % 60000L) / 1000L
-    val formattedTime = "%02d:%02d:%02d".format(hours, minutes, seconds)
-
-    BoxWithConstraints(
+    // Fundo 100% Preto Puro Dark AMOLED (#000000) com borda RGB rotativa
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF03060B))
-            .border(
-                width = 2.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF00FFCC),
-                        Color(0xFFFF0055),
-                        Color(0xFF00FFCC)
+            .background(Color(0xFF000000))
+            .drawBehind {
+                rotate(degrees = rgbAngle) {
+                    drawRect(
+                        brush = Brush.sweepGradient(rgbSpectrum),
+                        style = Stroke(width = 10.dp.toPx())
                     )
-                ),
-                shape = RectangleShape
-            ),
-        contentAlignment = Alignment.Center
+                }
+            }
+            .padding(14.dp)
     ) {
-        val isCompactDisplay = this.maxHeight < 450.dp || this.maxWidth < 400.dp
-        val speedFontSize = if (isCompactDisplay) 72.sp else 86.sp
-        val dividerHeight = if (isCompactDisplay) 76.dp else 92.dp
-        val metricsSpacing = if (isCompactDisplay) 8.dp else 14.dp
-
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding().coerceAtLeast(6.dp),
-                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(6.dp),
-                    start = 8.dp,
-                    end = 8.dp
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            HeaderBar(
-                compassDirection = compassDirection,
-                onBackClick = {
-                    triggerHaptic()
-                    (context as? Activity)?.finish()
-                },
-                onResetClick = { resetMetrics() },
-                onAboutClick = {
-                    triggerHaptic()
-                    showAboutDialog = true
+            // 1. TOPO: Botão Voltar, Bússola [ (A) SE ] e Reset
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .border(1.5.dp, Color(0xFFFF0055), CircleShape)
+                        .clickable { onBackClick() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = "<", color = Color(0xFFFF0055), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
-            )
-
-            Spacer(modifier = Modifier.height(2.dp))
-
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "[ 🧭 $direcaoBussola ]",
+                        color = Color(0xFF00FFFF),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    CheckeredFlagIcon()
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .border(1.5.dp, Color(0xFF00FFCC), CircleShape)
+                        .clickable { onResetClick() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = "↻", color = Color(0xFF00FFCC), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            // 2. CENTRO: Velocímetro Chibi Gigante + Divisor Quadriculado + Telemetria + Emblema Mach 5
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .padding(vertical = 2.dp),
+                    .weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                Column(
-                    modifier = Modifier.weight(1.15f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    NeonSpeedText(
-                        speed = "${animatedSpeedKmH.toInt()}",
-                        fontSize = speedFontSize,
-                        color = currentSpeedColor
+                // Esquerda: Número da Velocidade Grande com Aerofólio Chibi e Brilho RGB
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // Mini aerofólio chibi acima do número
+                    ChibiSpoilerBadge()
+                    Text(
+                        text = "$velocidadeKmh",
+                        style = TextStyle(
+                            fontSize = 112.sp,
+                            fontWeight = FontWeight.Black,
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFF00FFFF),
+                                    Color(0xFFFFFFFF),
+                                    Color(0xFFFF0066)
+                                )
+                            ),
+                            shadow = Shadow(
+                                color = Color(0xFF00FFFF),
+                                offset = Offset(0f, 0f),
+                                blurRadius = glowPulse
+                            )
+                        )
                     )
                     Text(
                         text = "km/h",
-                        fontSize = if (isCompactDisplay) 14.sp else 16.sp,
-                        fontWeight = FontWeight.Black,
-                        fontStyle = FontStyle.Italic,
-                        fontFamily = FontFamily.Monospace,
-                        color = currentSpeedColor
+                        color = Color(0xFF00FFCC),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
-
-                DottedDivider(
-                    modifier = Modifier
-                        .height(dividerHeight)
-                        .width(2.dp)
-                )
-
+                // Divisor Vertical estilo Faixa de Corrida Speed Racer
                 Column(
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .padding(start = if (isCompactDisplay) 8.dp else 12.dp),
-                    horizontalAlignment = Alignment.Start,
-                    verticalArrangement = Arrangement.spacedBy(metricsSpacing)
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Start
-                    ) {
-                        RoadIcon(
-                            modifier = Modifier.size(if (isCompactDisplay) 24.dp else 28.dp),
-                            color = Color(0xFF00FFCC)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "%.2f km".format(distanceKm).replace('.', ','),
-                            fontSize = if (isCompactDisplay) 16.sp else 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color(0xFF00FFCC)
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Start
-                    ) {
-                        StopwatchIcon(
-                            modifier = Modifier.size(if (isCompactDisplay) 24.dp else 28.dp),
-                            color = Color(0xFF00FFCC)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = formattedTime,
-                            fontSize = if (isCompactDisplay) 16.sp else 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color(0xFF00FFCC)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            NeonRpmBar(
-                progress = animatedRpmProgress,
-                isAccelerating = isAccelerating,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (isCompactDisplay) 18.dp else 22.dp)
-                    .padding(horizontal = 2.dp)
-            )
-
-            Spacer(modifier = Modifier.height(2.dp))
-        }
-
-        if (showAboutDialog) {
-            Dialog(onDismissRequest = { showAboutDialog = false }) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFF080D18))
-                        .border(
-                            width = 1.5.dp,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xFF00FFCC),
-                                    Color(0xFFFF0055)
-                                )
-                            ),
-                            shape = RoundedCornerShape(20.dp)
-                        )
-                        .padding(20.dp)
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Velocímetro Automotivo",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF00FFCC)
-                        )
-
-                        Text(
-                            text = "v2.0.0 • Alta Precisão GPS",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.6f)
-                        )
-
-                        Spacer(modifier = Modifier.height(2.dp))
-
-                        Text(
-                            text = "Velocímetro digital HUD com moldura neon reativa à aceleração, cronômetro de viagem e suporte a telas dobráveis (Z Flip).",
-                            fontSize = 13.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                            textAlign = TextAlign.Center,
-                            lineHeight = 18.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        Button(
-                            onClick = {
-                                triggerHaptic()
-                                try {
-                                    val intent = Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse("https://www.paypal.com/donate/?hosted_button_id=REPB3R2VW4AVA")
-                                    )
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                }
-                            },
+                    repeat(7) { index ->
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFFF0055)
-                            )
-                        ) {
-                            Text(
-                                text = "Apoiar Projeto no PayPal 💳",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-
-                        TextButton(
-                            onClick = {
-                                triggerHaptic()
-                                showAboutDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Fechar",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White.copy(alpha = 0.7f)
-                            )
-                        }
+                                .width(4.dp)
+                                .height(10.dp)
+                                .background(
+                                    if (index % 2 == 0) Color(0xFFFF0044) else Color(0xFF00FFFF),
+                                    RoundedCornerShape(2.dp)
+                                )
+                        )
+                    }
+                }
+                // Direita: Distância, Tempo e Emblema Chibi Mach 5 (M)
+                Column(horizontalAlignment = Alignment.Start) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = "🛣️ ", fontSize = 16.sp)
+                        Text(
+                            text = "$distanciaKm km",
+                            color = Color.White,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = "⏱️ ", fontSize = 16.sp)
+                        Text(
+                            text = tempoViagem,
+                            color = Color(0xFF00FFFF),
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    // Emblema Chibi Speed Racer Mach 5 animado
+                    Box(modifier = Modifier.offset(y = machVibration.dp)) {
+                        SpeedRacerMach5Emblem()
                     }
                 }
             }
+            // 3. BASE: Barra de 16 Segmentos LED RPM / Shift Light
+            SpeedRacerRpmBar(velocidadeKmh = velocidadeKmh, totalSegmentos = 16)
         }
     }
 }
 
 @Composable
-private fun NeonSpeedText(
-    speed: String,
-    fontSize: TextUnit,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-    ) {
-        Text(
-            text = speed,
-            fontSize = fontSize,
-            fontWeight = FontWeight.Black,
-            fontStyle = FontStyle.Italic,
-            fontFamily = FontFamily.Monospace,
-            color = color.copy(alpha = 0.35f),
-            letterSpacing = (-2).sp,
-            modifier = Modifier.graphicsLayer {
-                scaleX = 1.15f
-                scaleY = 1.15f
-                alpha = 0.45f
+fun ChibiSpoilerBadge() {
+    Canvas(modifier = Modifier.width(90.dp).height(16.dp)) {
+        val w = size.width
+        val h = size.height
+        // Asa do aerofólio neon
+        drawLine(
+            brush = Brush.horizontalGradient(listOf(Color(0xFFFF0055), Color(0xFF00FFFF))),
+            start = Offset(0f, h * 0.3f),
+            end = Offset(w, h * 0.3f),
+            strokeWidth = 5f,
+            cap = StrokeCap.Round
+        )
+        // Suportes
+        drawLine(Color(0xFF00FFFF), Offset(w * 0.25f, h * 0.3f), Offset(w * 0.3f, h), strokeWidth = 4f)
+        drawLine(Color(0xFFFF0055), Offset(w * 0.75f, h * 0.3f), Offset(w * 0.7f, h), strokeWidth = 4f)
+    }
+}
+
+@Composable
+fun CheckeredFlagIcon() {
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val cell = size.width / 4f
+        for (row in 0 until 3) {
+            for (col in 0 until 4) {
+                val isWhite = (row + col) % 2 == 0
+                drawRect(
+                    color = if (isWhite) Color.White else Color(0xFF00FFFF),
+                    topLeft = Offset(col * cell, row * cell),
+                    size = Size(cell, cell)
+                )
             }
-        )
-
-        val strokeColor = color.copy(alpha = 0.90f)
-        val strokeOffsets = listOf(
-            Offset(-2.5f, -2.5f), Offset(2.5f, -2.5f), Offset(-2.5f, 2.5f), Offset(2.5f, 2.5f),
-            Offset(-3.5f, 0f), Offset(3.5f, 0f), Offset(0f, -3.5f), Offset(0f, 3.5f)
-        )
-        for (offset in strokeOffsets) {
-            Text(
-                text = speed,
-                fontSize = fontSize,
-                fontWeight = FontWeight.Black,
-                fontStyle = FontStyle.Italic,
-                fontFamily = FontFamily.Monospace,
-                color = strokeColor,
-                letterSpacing = (-2).sp,
-                modifier = Modifier.offset(x = offset.x.dp, y = offset.y.dp)
-            )
         }
-
-        Text(
-            text = speed,
-            fontSize = fontSize,
-            fontWeight = FontWeight.Black,
-            fontStyle = FontStyle.Italic,
-            fontFamily = FontFamily.Monospace,
-            color = Color.White,
-            letterSpacing = (-2).sp
-        )
-    }
-}
-
-private fun getSpeedColor(speedKmH: Float): Color {
-    return when {
-        speedKmH < 30f -> Color(0xFF00FFCC)
-        speedKmH < 60f -> Color(0xFF00FF66)
-        speedKmH < 90f -> Color(0xFFFFCC00)
-        speedKmH < 120f -> Color(0xFFFF6600)
-        else -> Color(0xFFFF0055)
     }
 }
 
 @Composable
-private fun HeaderBar(
-    compassDirection: String,
-    onBackClick: () -> Unit,
-    onResetClick: () -> Unit,
-    onAboutClick: () -> Unit
-) {
+fun SpeedRacerMach5Emblem() {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .background(Color(0xFF0D0D0D), RoundedCornerShape(12.dp))
+            .border(1.5.dp, Color(0xFFFF0044), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Círculo branco com o icônico "M" vermelho do Mach 5
         Box(
             modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .clickable { onBackClick() },
+                .size(26.dp)
+                .background(Color.White, CircleShape)
+                .border(1.5.dp, Color(0xFFFF0044), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "<",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White.copy(alpha = 0.9f)
+                text = "M",
+                color = Color(0xFFFF0033),
+                fontWeight = FontWeight.Black,
+                fontSize = 15.sp
             )
         }
+        Spacer(modifier = Modifier.width(6.dp))
+        Column {
+            Text(
+                text = "MACH 5",
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 11.sp
+            )
+            Text(
+                text = "GO! SPEED",
+                color = Color(0xFF00FFFF),
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.sp
+            )
+        }
+    }
+}
 
+@Composable
+fun SpeedRacerRpmBar(velocidadeKmh: Int, totalSegmentos: Int = 16) {
+    // Escala de 0 a 160 km/h distribuída nos 16 LEDs
+    val blocosAtivos = ((velocidadeKmh / 160f) * totalSegmentos).toInt().coerceIn(1, totalSegmentos)
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "[ ",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White.copy(alpha = 0.7f)
-            )
-            CompassIcon(
-                modifier = Modifier.size(16.dp),
-                color = Color(0xFF00FFCC)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = compassDirection,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = Color.White
-            )
-            Text(
-                text = " ]",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White.copy(alpha = 0.7f)
-            )
+            for (i in 0 until totalSegmentos) {
+                val corSegmento = when {
+                    i < 5 -> Color(0xFF00FFCC)   // Verde Mint / Ciano
+                    i < 10 -> Color(0xFF0099FF)  // Azul Neon
+                    i < 13 -> Color(0xFFCC00FF)  // Roxo / Magenta
+                    else -> Color(0xFFFF0044)    // Vermelho Mach 5 (Redline)
+                }
+                val isAtivo = i < blocosAtivos
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(26.dp)
+                        .background(
+                            color = if (isAtivo) corSegmento else Color(0xFF101010),
+                            shape = RoundedCornerShape(4.dp)
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = corSegmento.copy(alpha = if (isAtivo) 1f else 0.4f),
+                            shape = RoundedCornerShape(4.dp)
+                        )
+                )
+            }
         }
-
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable { onAboutClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                InfoIcon(
-                    modifier = Modifier.size(20.dp),
-                    color = Color(0xFFFF0055)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable { onResetClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                ResetIcon(
-                    modifier = Modifier.size(20.dp),
-                    color = Color(0xFF00FFCC)
-                )
-            }
+            Text(text = "🏁 START", color = Color(0xFF00FFCC), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(text = "RPM TURBO 🔥", color = Color(0xFFFF0044), fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
-    }
-}
-
-@Composable
-private fun DottedDivider(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val strokeW = 2.dp.toPx()
-        val dashH = 4.dp.toPx()
-        val gapH = 4.dp.toPx()
-        var currentY = 0f
-
-        while (currentY < size.height) {
-            drawLine(
-                color = Color(0xFF00FFCC).copy(alpha = 0.6f),
-                start = Offset(size.width / 2f, currentY),
-                end = Offset(size.width / 2f, (currentY + dashH).coerceAtMost(size.height)),
-                strokeWidth = strokeW,
-                cap = StrokeCap.Round
-            )
-            currentY += dashH + gapH
-        }
-    }
-}
-
-@Composable
-private fun NeonRpmBar(
-    progress: Float,
-    modifier: Modifier = Modifier,
-    isAccelerating: Boolean = false
-) {
-    Canvas(modifier = modifier) {
-        val totalSegments = 16
-        val gap = 3.dp.toPx()
-        val totalWidth = size.width
-        val barHeight = size.height
-        val segmentWidth = (totalWidth - (gap * (totalSegments - 1))) / totalSegments
-        val activeCount = (progress.coerceIn(0f, 1f) * totalSegments).toInt().coerceAtLeast(1)
-
-        for (i in 0 until totalSegments) {
-            val startX = i * (segmentWidth + gap)
-            val segmentRect = Rect(
-                left = startX,
-                top = 0f,
-                right = startX + segmentWidth,
-                bottom = barHeight
-            )
-
-            val segmentColor = when {
-                i < 5 -> Color(0xFF00FFCC)
-                i < 9 -> Color(0xFF00FF66)
-                i < 12 -> Color(0xFFFFCC00)
-                i < 14 -> Color(0xFFFF6600)
-                else -> Color(0xFFFF0055)
-            }
-
-            val isActive = i < activeCount
-
-            if (isActive) {
-                val alpha = if (isAccelerating) 1.0f else 0.88f
-
-                drawRoundRect(
-                    color = segmentColor.copy(alpha = alpha),
-                    topLeft = Offset(segmentRect.left, segmentRect.top),
-                    size = Size(segmentRect.width, segmentRect.height),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                )
-
-                drawRoundRect(
-                    color = Color.White.copy(alpha = if (isAccelerating) 0.75f else 0.45f),
-                    topLeft = Offset(segmentRect.left + 1.dp.toPx(), segmentRect.top + 2.dp.toPx()),
-                    size = Size(segmentRect.width - 2.dp.toPx(), segmentRect.height / 3f),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                )
-
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.85f),
-                    topLeft = Offset(segmentRect.left, segmentRect.top),
-                    size = Size(segmentRect.width, segmentRect.height),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    style = Stroke(width = 1.dp.toPx())
-                )
-            } else {
-                drawRoundRect(
-                    color = Color(0xFF060D17),
-                    topLeft = Offset(segmentRect.left, segmentRect.top),
-                    size = Size(segmentRect.width, segmentRect.height),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                )
-
-                drawRoundRect(
-                    color = segmentColor.copy(alpha = 0.22f),
-                    topLeft = Offset(segmentRect.left, segmentRect.top),
-                    size = Size(segmentRect.width, segmentRect.height),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    style = Stroke(width = 0.8.dp.toPx())
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RoadIcon(modifier: Modifier = Modifier, color: Color = Color(0xFF00FFCC)) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeW = 2.5.dp.toPx()
-
-        drawLine(
-            color = color,
-            start = Offset(w * 0.42f, 0f),
-            end = Offset(w * 0.15f, h),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-
-        drawLine(
-            color = color,
-            start = Offset(w * 0.58f, 0f),
-            end = Offset(w * 0.85f, h),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-
-        val dashH = h * 0.2f
-        val gapH = h * 0.12f
-        var currentY = h * 0.08f
-        while (currentY + dashH <= h * 0.95f) {
-            drawLine(
-                color = color,
-                start = Offset(w * 0.5f, currentY),
-                end = Offset(w * 0.5f, currentY + dashH),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            currentY += dashH + gapH
-        }
-    }
-}
-
-@Composable
-private fun StopwatchIcon(modifier: Modifier = Modifier, color: Color = Color(0xFF00FFCC)) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeW = 2.2.dp.toPx()
-        val center = Offset(w / 2f, h * 0.56f)
-        val radius = minOf(w, h) * 0.36f
-
-        drawLine(
-            color = color,
-            start = Offset(w / 2f, h * 0.04f),
-            end = Offset(w / 2f, h * 0.18f),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = color,
-            start = Offset(w * 0.35f, h * 0.04f),
-            end = Offset(w * 0.65f, h * 0.04f),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-
-        drawLine(
-            color = color,
-            start = Offset(w * 0.72f, h * 0.22f),
-            end = Offset(w * 0.82f, h * 0.3f),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-
-        drawCircle(
-            color = color,
-            radius = radius,
-            center = center,
-            style = Stroke(width = strokeW)
-        )
-
-        drawLine(
-            color = color,
-            start = center,
-            end = Offset(center.x, center.y - radius * 0.55f),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = color,
-            start = center,
-            end = Offset(center.x + radius * 0.42f, center.y + radius * 0.22f),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-        drawCircle(
-            color = color,
-            radius = 2.dp.toPx(),
-            center = center
-        )
-    }
-}
-
-@Composable
-private fun ResetIcon(modifier: Modifier = Modifier, color: Color = Color(0xFF00FFCC)) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeW = 2.2.dp.toPx()
-        val center = Offset(w / 2f, h / 2f)
-        val radius = minOf(w, h) * 0.38f
-
-        drawArc(
-            color = color,
-            startAngle = 40f,
-            sweepAngle = 280f,
-            useCenter = false,
-            topLeft = Offset(center.x - radius, center.y - radius),
-            size = Size(radius * 2, radius * 2),
-            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-        )
-
-        val arrowPath = Path().apply {
-            moveTo(w * 0.76f, h * 0.12f)
-            lineTo(w * 0.88f, h * 0.32f)
-            lineTo(w * 0.62f, h * 0.32f)
-            close()
-        }
-        drawPath(path = arrowPath, color = color)
-    }
-}
-
-@Composable
-private fun CompassIcon(modifier: Modifier = Modifier, color: Color = Color.White) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeW = 1.8.dp.toPx()
-        val center = Offset(w / 2f, h / 2f)
-        val radius = minOf(w, h) * 0.42f
-
-        drawCircle(
-            color = color,
-            radius = radius,
-            center = center,
-            style = Stroke(width = strokeW)
-        )
-
-        val needlePath = Path().apply {
-            moveTo(center.x, center.y - radius * 0.75f)
-            lineTo(center.x - radius * 0.3f, center.y + radius * 0.35f)
-            lineTo(center.x + radius * 0.3f, center.y + radius * 0.35f)
-            close()
-        }
-        drawPath(path = needlePath, color = color)
-    }
-}
-
-@Composable
-private fun InfoIcon(modifier: Modifier = Modifier, color: Color = Color(0xFFFF0055)) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeW = 2.dp.toPx()
-        val center = Offset(w / 2f, h / 2f)
-        val radius = minOf(w, h) * 0.42f
-
-        drawCircle(
-            color = color,
-            radius = radius,
-            center = center,
-            style = Stroke(width = strokeW)
-        )
-
-        drawCircle(
-            color = color,
-            radius = 1.8.dp.toPx(),
-            center = Offset(w / 2f, h * 0.30f)
-        )
-
-        drawLine(
-            color = color,
-            start = Offset(w / 2f, h * 0.44f),
-            end = Offset(w / 2f, h * 0.72f),
-            strokeWidth = 2.2.dp.toPx(),
-            cap = StrokeCap.Round
-        )
     }
 }
 
 private fun getCardinalDirection(azimuth: Float): String {
-    val degrees = (azimuth % 360 + 360) % 360
-    return when (degrees) {
-        in 337.5..360.0, in 0.0..22.5 -> "N"
-        in 22.5..67.5 -> "NE"
-        in 67.5..112.5 -> "E"
-        in 112.5..157.5 -> "SE"
-        in 157.5..202.5 -> "S"
-        in 202.5..247.5 -> "SW"
-        in 247.5..292.5 -> "W"
-        in 292.5..337.5 -> "NW"
-        else -> "N"
-    }
-}
-
-@Preview(showBackground = true, backgroundColor = 0xFF000000)
-@Composable
-fun VelocimetroActivityPreview() {
-    MyApplicationTheme {
-        CyberpunkDashboardScreen()
-    }
+    val directions = arrayOf("N", "NE", "L", "SE", "S", "SO", "O", "NO")
+    val index = ((azimuth + 22.5f) / 45.0f).toInt() % 8
+    return directions[index]
 }
